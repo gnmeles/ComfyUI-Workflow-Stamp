@@ -1,0 +1,15 @@
+[project]
+name = "comfyui-workflow-stamp"
+description = "Stamps every ComfyUI output with the workflow name, project and time, and saves a matching .workflow.json."
+version = "1.0.0"
+license = { file = "LICENSE" }
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/gnmeles/ComfyUI-Workflow-Stamp"
+
+# Comfy Registry: https://docs.comfy.org/registry/specifications
+[tool.comfy]
+PublisherId = ""
+DisplayName = "Workflow Stamp (Filename + JSON)"
+Icon = ""
