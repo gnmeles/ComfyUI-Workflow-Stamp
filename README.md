@@ -31,7 +31,9 @@ Version 1.0.0. No dependencies beyond ComfyUI.
   as the project name. With any other output folder the project part is simply left out. Nothing else is required.
 - **Manual filename override:** type a name (for example a shot name) to use instead of the workflow name.
 - **Automatic timestamps:** every run gets its own `YYYYMMDD_HHMMSS` time stamp.
-- **Automatic subfolder creation:** an optional subfolder inside the output folder is created when the workflow runs.
+- **Automatic subfolder creation:** an optional subfolder inside the output folder is created when the workflow runs
+  and the workflow JSON is written (see [CoCo Saver](#coco-saver-exr-sequences-cocotools_io) for Save nodes that do
+  not create folders themselves).
 - **Live filename and output path preview:** a box inside the node shows the folder, prefix and JSON path the next run
   will use, without running anything or creating files.
 - **Optional editable workflow JSON export:** saves the complete workflow as `<prefix>.workflow.json` next to the
@@ -93,7 +95,7 @@ no models needed, it uses ComfyUI's `example.png`).
 |---|---|---|---|
 | `name_override` | text | empty | A name used instead of the workflow name, for example a shot name. Empty uses the workflow name. It goes through the same safe-character rules as workflow names. |
 | `include_project` | on/off | on | Starts the name with the project when one is detected (see [Optional project name](#optional-project-name)). Has no effect when no project is detected. |
-| `subfolder` | text | empty | A relative folder inside ComfyUI's output folder, such as `renders/v2`. It is created when the workflow runs. `..`, absolute paths, drive letters, UNC paths and links that lead outside the output folder are refused with an error. |
+| `subfolder` | text | empty | A relative folder inside ComfyUI's output folder, such as `renders/v2`. Workflow Stamp creates it when it writes the `.workflow.json`; with `export_workflow_json` off, the Save node must create it (core Save nodes do, CoCo Saver does not). `..`, absolute paths, drive letters, UNC paths and links that lead outside the output folder are refused with an error. |
 | `export_workflow_json` | on/off | on | Also saves the complete editable workflow as `<prefix>.workflow.json` next to the output. Runs queued through the API without workflow data skip the file and log a warning. |
 | `workflow_path` | text | empty | Filled in automatically by the browser when you queue; leave it empty. A relative workflow name typed here is used only when the browser sends none. |
 
@@ -160,9 +162,58 @@ Works with every node that takes a `filename_prefix` and uses ComfyUI's standard
 | Save Video / Save WEBM (core) | `<prefix>_00001_.mp4` / `.webm` |
 | VHS Video Combine (VideoHelperSuite) | `<prefix>_00001.mp4` (+ `-audio` file when audio is connected) |
 | Save EXR (HQ-Image-Save) | one file per frame: `<prefix>_00001_.exr`, `<prefix>_00002_.exr`, … |
+| CoCo Saver (cocotools_io), sequence mode | `<prefix>_0001.exr`, `<prefix>_0002.exr`, … (see below) |
 
 Not compatible: **Save EXR Frames** (HQ-Image-Save) takes an absolute file path with a frame pattern (`%04d`) instead
 of a prefix.
+
+### CoCo Saver: EXR sequences (cocotools_io)
+
+The `filename_prefix` output connects directly to CoCo Saver's `filename` input; no extra nodes are needed. Verified
+in a live run with cocotools_io 0.4.2 (5-frame sequence, 256×144).
+
+Recommended settings:
+
+| Node | Setting | Value |
+|---|---|---|
+| Workflow Stamp | `subfolder` | as needed (for example `renders/v2`) |
+| Workflow Stamp | `export_workflow_json` | **on** when `subfolder` is set (see below) |
+| CoCo Saver | `filename` | connected to Workflow Stamp `filename_prefix` |
+| CoCo Saver | `file_path` | **empty** |
+| CoCo Saver | `save_mode` | `sequence` |
+| CoCo Saver | `use_versioning` | off |
+| CoCo Saver | `file_type` | `exr` |
+
+Save the workflow before queuing, otherwise the name is `Unsaved`.
+
+What the live run produced:
+
+- **Frame numbering:** four-digit, starting at 1: `<prefix>_0001.exr` … `<prefix>_0005.exr`, contiguous. The sequence
+  pattern is `<prefix>_####.exr`. In CoCo's `single` mode a batch is numbered `_0`, `_1`, … without padding, so use
+  `sequence` mode for frame sequences.
+- **Workflow JSON placement:** `<prefix>.workflow.json` is written in the same folder as the frames.
+- **Missing subfolder:** with `subfolder` set and `export_workflow_json` **off**, the run fails with
+  `Saver error: Failed to write EXR` (the underlying error is *No such file or directory*) and no frames are written.
+  CoCo Saver creates folders only for its own `file_path`, and Workflow Stamp creates the subfolder only when it writes
+  the workflow JSON. Keep JSON export on, or create the subfolder beforehand.
+- **`file_path` set:** CoCo writes the frames under `<output>/<file_path>/`, while Workflow Stamp writes the workflow
+  JSON (and checks for existing names) in ComfyUI's output folder or its own `subfolder`. The frames and the JSON then
+  end up in different folders. Use Workflow Stamp's `subfolder` instead of CoCo's `file_path`.
+
+**Filename compatibility is not image-data compatibility.** Workflow Stamp only supplies the name; the pixel data
+is written by CoCo Saver. Workflow Stamp makes no claim about colour or dynamic range, and does not provide HDR
+support. In cocotools_io 0.4.2, CoCo Saver clamps image values to the 0–1 range before writing, so values above 1.0
+(HDR or scene-linear highlights) are not preserved, and no colour-space metadata is written to the EXR. Check
+your Save node if your pipeline needs values outside 0–1.
+
+Not yet verified with CoCo Saver:
+
+- **Same-second filename collisions:** the `_02` suffix for two runs started in the same second is verified with
+  core Save nodes, but not yet with CoCo Saver.
+- **Nuke sequence loading:** the `<prefix>_####.exr` frames have not yet been loaded as a sequence in Nuke.
+- **EXR bit depth and compression:** the verified run wrote 16-bit half float with zips compression, which are
+  CoCo's defaults. Whether a different bit depth or compression chosen on the node is kept when the workflow is saved
+  and reopened has not been verified.
 
 Tested with ComfyUI 0.47.0 and ComfyUI frontend 1.60.3 on Windows 11 (portable build, Python 3.13).
 The offline tests run on Python 3.10 and 3.12 on Linux and Windows.
@@ -174,6 +225,8 @@ earlier versions keep loading.
 
 - The `.workflow.json` is written when the Workflow Stamp node runs, before the Save node. If the Save node then fails,
   the `.workflow.json` remains without matching media.
+- With `export_workflow_json` off, Workflow Stamp does not create the `subfolder`. Save nodes that do not create
+  folders themselves (for example CoCo Saver) then fail.
 - The workflow name comes from the ComfyUI frontend. If a future frontend changes how it reports the open workflow,
   runs are named `Unsaved` until the node is updated.
 - After installing or updating, restart ComfyUI once; until then the preview says it is not available yet.
